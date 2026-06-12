@@ -18,7 +18,7 @@ import extractor
 logger = logging.getLogger("Orchestrator.Internshala")
 
 # --- CORE UTILITIES PRESERVED FROM YOUR APPLIER.PY ---
-ENABLE_SUBMIT = True  # Set to True so it actually submits the forms now!
+ENABLE_SUBMIT = False  # Set to True so it actually submits the forms now!
 
 
 def sanitize_answer_text(text: str) -> str:
@@ -795,7 +795,7 @@ SMART FIELD HANDLING RULES:
                 response = await client.post(self.base_url, json=payload)
                 response.raise_for_status()
                 raw = response.json().get("response", "").strip()
-                sanitize_answer_text(raw)
+                raw = sanitize_answer_text(raw)
                 return raw
             except httpx.HTTPStatusError as e:
                 print(f"API Error: {e.response.text}")

@@ -126,7 +126,7 @@ async def main():
     
     # Define platform entry search points (Kept exactly as you laid it out)
     search_urls = {
-        "internshala": "https://internshala.com/internships/work-from-home-full-stack-development-internships-in-noida/fast-response-true/",
+        "internshala": "https://internshala.com/internships/work-from-home-python-django-internships-in-delhi,ghaziabad/stipend-6000",
         "linkedin": "https://www.linkedin.com/jobs/search/?keywords=Full%20Stack%20Developer&location=Noida"
     }
 

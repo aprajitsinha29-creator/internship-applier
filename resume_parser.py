@@ -66,7 +66,7 @@ def export_context(text_content: str, output_txt_path: str, output_json_path: st
 
 if __name__ == "__main__":
     # Change this to match your actual resume filename
-    RESUME_INPUT = "Ayush_Sharma_s_Resume (9).pdf" 
+    RESUME_INPUT = "python_resume.pdf" 
     
     OUTPUT_TXT = "resume_context.txt"
     OUTPUT_JSON = "profile_context.json"
