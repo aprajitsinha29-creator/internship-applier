@@ -3,6 +3,7 @@ import random
 import hashlib
 from datetime import datetime
 from playwright.async_api import Page
+from config import Settings
 
 async def auto_scroll_page(page: Page):
     """Forces vertical scrolling steps to hydrate lazy-loaded elements on the page."""
@@ -13,16 +14,43 @@ async def auto_scroll_page(page: Page):
     await asyncio.sleep(0.5)
 
 async def extract_page_listings(page: Page, config: dict) -> list:
-    """Evaluates page DOM entirely within the browser context in a single IPC execution step
+    """Evaluates page DOM entirely within the browser context in a single IPC execution step."""
 
-    to maximize processing velocity and remove cross-process async loops.
-    """
+    # Normalize config so extractor supports BOTH:
+    # 1. flat metadata: {"card_container": "...", "job_title": "..."}
+    # 2. nested metadata: {"selectors": {"card_container": "...", "job_title": "..."}}
+    selectors = config.get("selectors", config)
+
+    # Backward-compatible alias support
+    if "job_title" not in selectors and "role_title" in selectors:
+        selectors["job_title"] = selectors["role_title"]
+
+    required = {"card_container", "job_title", "company_name"}
+
+    missing = [
+        k for k in required
+        if k not in selectors
+        or not str(selectors[k]).strip()
+        or str(selectors[k]).strip().lower() in {"null", "undefined"}
+    ]
+
+    if missing:
+        raise ValueError(
+            f"[{config.get('platform_name', 'Unknown')}] Missing listing selectors: {', '.join(missing)}"
+        )
+
+    # Build browser-safe config
+    browser_config = {
+        "selectors": selectors,
+        "base_url": config.get("base_url", ""),
+        "platform_name": config.get("platform_name", "Unknown")
+    }
     # 1. Ship selectors to the browser context for ultra-low latency parsing
     try:
         raw_elements = await page.evaluate("""(cfg) => {
             const cards = document.querySelectorAll(cfg.selectors.card_container);
             return Array.from(cards).map(card => {
-                const titleNode = card.querySelector(cfg.selectors.role_title);
+                const titleNode = card.querySelector(cfg.selectors.job_title);
                 const compNode = card.querySelector(cfg.selectors.company_name);
                 const stipendNode = cfg.selectors.stipend ? card.querySelector(cfg.selectors.stipend) : null;
                 const durationNode = cfg.selectors.duration ? card.querySelector(cfg.selectors.duration) : null;
@@ -35,19 +63,23 @@ async def extract_page_listings(page: Page, config: dict) -> list:
                     duration: durationNode ? durationNode.innerText : 'Not Listed'
                 };
             });
-        }""", config)
+        }""", browser_config)
     except Exception as e:
         print(f"[{config.get('platform_name')} Extractor Error] Browser DOM evaluation crashed: {e}")
-        return []
+        raise
 
     # 2. Process, clean, and filter data instantly in memory using Python
     extracted_batch = []
     whitelist_keywords = {"stack", "web", "developer", "engineer", "backend", "frontend", "mern", "pern", "python", "fastapi", "php", "laravel", "javascript"}
-    blacklist_keywords= {"unpaid", "free", "stipendless", "volunteer", "nil", "none", 
-            "performance based", "incentive", "incentives", "expenses covered",
-            "unspecified", "not provided"}
-    base_url = config.get("base_url", "").rstrip("/")
-    platform_name = config.get("platform_name", "Unknown")
+    raw_blacklist = Settings.BLACK_LISTKEYWORDS
+    if isinstance(raw_blacklist, str):
+        blacklist_keywords = {
+            kw.strip().lower() for kw in raw_blacklist.split(",") if kw.strip()
+        }
+    else:
+        blacklist_keywords = {str(kw).strip().lower() for kw in raw_blacklist if str(kw).strip()}
+    base_url = browser_config.get("base_url", "").rstrip("/")
+    platform_name = browser_config.get("platform_name", "Unknown")
 
     for item in raw_elements:
         # Guard clause: Ensure essential data was returned from the DOM execution context

@@ -3,12 +3,10 @@ import re
 import json
 from pathlib import Path
 
-try:
-    import fitz  # PyMuPDF
-except ImportError:
-    print("Error: PyMuPDF is required. Install it using: pip install pymupdf")
-    sys.exit(1)
+from config import Settings
+import fitz  # PyMuPDF
 
+ 
 
 def extract_and_clean_resume(pdf_path: str) -> str:
     """
@@ -63,21 +61,3 @@ def export_context(text_content: str, output_txt_path: str, output_json_path: st
         json.dump(profile_payload, f, indent=4, ensure_ascii=False)
     print(f"✅ Orchestrator-ready JSON context saved to: {output_json_path}")
 
-
-if __name__ == "__main__":
-    # Change this to match your actual resume filename
-    RESUME_INPUT = "python_resume.pdf" 
-    
-    OUTPUT_TXT = "resume_context.txt"
-    OUTPUT_JSON = "profile_context.json"
-
-    try:
-        cleaned_profile = extract_and_clean_resume(RESUME_INPUT)
-        export_context(cleaned_profile, OUTPUT_TXT, OUTPUT_JSON)
-        
-        print("\n--- Context Preview ---")
-        # Print the first 300 characters to verify structure looks clean
-        print(cleaned_profile[:300] + "...\n-----------------------")
-        
-    except Exception as e:
-        print(f"❌ Script failed: {e}")

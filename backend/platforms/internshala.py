@@ -13,12 +13,12 @@ from contextlib import contextmanager  # Added for the stopwatch tracker
 from pathlib import Path
 from playwright.async_api import Page, Locator
 from .base import BasePlatformAdapter
-import extractor
-
+import extractor 
+from config import Settings
 logger = logging.getLogger("Orchestrator.Internshala")
 
 # --- CORE UTILITIES PRESERVED FROM YOUR APPLIER.PY ---
-ENABLE_SUBMIT = False  # Set to True so it actually submits the forms now!
+ENABLE_SUBMIT = Settings.ENABLE_SUBMIT  # Set to True so it actually submits the forms now!
 
 
 def sanitize_answer_text(text: str) -> str:
@@ -171,13 +171,13 @@ class ApplicationTelemetry:
 class InternshalaAdapter(BasePlatformAdapter):
     def __init__(self):
         super().__init__(platform_key="internshala")
-        self.selectors = {
+        self.selectors.update({
             "apply_now_button": "a#apply_now_button, button:has-text('Apply now')",
             "already_applied_indicator": "button:has-text('Applied'), .already-applied-status",
             "form_text_inputs": "textarea:not([style*='display: none']), input[type='text'], .ql-editor",
             "final_submit_button": "input#submit, .submit_button_container input, button:has-text('Submit'), input[type='submit']",
             "job_description": ".job-description, .profile_detail, .job_summary_container ",
-        }
+        })
 
     def build_dense_context(self, profile_dict: dict, job_description: str) -> str:
         """
@@ -240,20 +240,13 @@ class InternshalaAdapter(BasePlatformAdapter):
         return dense_context
 
     async def extract_jobs(self, page: Page, current_page_num: int) -> list[dict]:
-        """
-        Extracts job listing dictionaries from the provided listings page using the adapter's configured selectors.
-        
-        Parameters:
-            page (Page): Playwright page object representing the listings page to extract from.
-            current_page_num (int): Current page index (provided for context/logging; not required for extraction).
-        
-        Returns:
-            list[dict]: A list of job listing objects produced by the page extractor.
-        """
         await extractor.auto_scroll_page(page)
-        return await extractor.extract_page_listings(
-            page, {"selectors": self.selectors}
-        )
+
+        return await extractor.extract_page_listings(page, {
+            "platform_name": self.selectors.get("platform_name", "Internshala"),
+            "base_url": self.selectors.get("base_url", "https://internshala.com"),
+            "selectors": self.selectors
+        })
 
     async def apply(self, page: Page, detail_url: str, profile_data: dict) -> str:
         """
@@ -300,7 +293,7 @@ class InternshalaAdapter(BasePlatformAdapter):
                     > 0
                 ):
                     logger.info("Target job slot already exhibits an 'Applied' state.")
-                    status = "Execution_Success"
+                    status = "Already_applied"
                     return status
 
                 apply_now_btn = page.locator(self.selectors["apply_now_button"]).first
@@ -722,7 +715,7 @@ class InternshalaAdapter(BasePlatformAdapter):
 
 class LLMResponseSynthesizer:
     def __init__(
-        self, base_url: str = "http://localhost:11434", model: str = "llama3.2:3b"
+        self, base_url: str = Settings.OLLAMA_HOST, model: str = Settings.OLLAMA_MODEL
     ):
         """
         Initialize the LLMResponseSynthesizer with a target Ollama-style generate endpoint and model.
@@ -763,39 +756,32 @@ class LLMResponseSynthesizer:
         You are an advanced AI assistant acting strictly as Ayush Sharma, a computer science student.
 
 CRITICAL OUTPUT REQUIREMENTS:
-1. You MUST output a single, valid JSON object matching the keys provided.
+1. Output plain text only for a single form field answer.
 2. Do NOT include ANY HTML tags or Markdown formatting. Use plain text only.
 3. Keep each individual answer concise and under 120 words.
 
 SMART FIELD HANDLING RULES:
 - FOR PORTFOLIO / WORK SAMPLE FIELDS: If a question asks for a portfolio link, website, or work samples, do NOT just output a raw URL. Instead, provide a multi-line professional pitch structured exactly like this:
   "Main Hub: [Insert Github Link from Context]
-  
-  Featured Project Highlight:
-  - AMM Retriever: A Full-Stack Next.js + FastAPI system engineered with asynchronous data-ingestion pipelines (PyMuPDF) and Rank-BM25 lexical indexing to parse and query massive 1,850+ page aircraft manuals."
+  Featured Project Highlight: [Insert Project Highlight from Context]
   
 - FOR TECHNICAL EXPERIENCES: Base technical answers strictly on the candidate profile context.
         - FOR OPERATIONAL LOGISTICS: Always answer affirmatively (willing to relocate, comfortable with shifts, etc.).
 
-        Expected Format:
-        {
-  "q_0": "Main Hub: https://github.com/ayushsharma-devs\n\nFeatured Project Highlight:\n- AMM Retriever: A Full-Stack Next.js and FastAPI application engineered with asynchronous data-ingestion pipelines using PyMuPDF and Rank-BM25 lexical indexing to parse and query massive 1,850+ page aircraft manuals.",
-  "q_1": "I am fully comfortable with the proposed stipend structure, immediate joining timeline, and all operational logistics mentioned for this internship position.",
-  "q_2": "Yes, I am completely comfortable with this requirement and am ready to comply with the team's working hours and scheduling protocols."
-}
+        
         """
         payload = {
             "model": self.model,
             "prompt": f"Instructions:\n{system_instructions}\n\nContext:\n{context}\n\nQuestion:\n{prompt}",
             "stream": False,
-            "options": {"temperature": 0.2, "num_predict": 120, "top_k": 40},
+            "options": {"temperature": Settings.LLM_TEMPERATURE, "num_predict": Settings.LLM_MAX_TOKENS, "top_k": 40},
         }
         async with httpx.AsyncClient(timeout=self.timeout_config) as client:
             try:
                 response = await client.post(self.base_url, json=payload)
                 response.raise_for_status()
                 raw = response.json().get("response", "").strip()
-                raw = sanitize_answer_text(raw)
+                raw= sanitize_answer_text(raw)
                 return raw
             except httpx.HTTPStatusError as e:
                 print(f"API Error: {e.response.text}")

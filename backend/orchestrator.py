@@ -6,7 +6,8 @@ import logging
 from pathlib import Path
 from playwright.async_api import async_playwright, BrowserContext, Page
 
-import memory
+from config import Settings
+import memory as memory
 # Dynamically pull our modern platform adapter map
 from platforms.internshala import InternshalaAdapter
 #from platforms.linkedin import LinkedInAdapter
@@ -14,7 +15,7 @@ from platforms.internshala import InternshalaAdapter
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("Orchestrator")
 
-MAX_APPLICATIONS_PER_RUN = 1
+MAX_APPLICATIONS_PER_RUN = Settings.MAX_APPLICATIONS
 APPLICATION_COOLDOWN_SECONDS = (45.0, 120.0)
 PAGE_SCAN_COOLDOWN_SECONDS = (2.5, 6.0)
 
@@ -37,19 +38,24 @@ STEALTH_INIT_SCRIPT = """
 })();
 """
 
-async def launch_stealth_context(p) -> BrowserContext:
-    viewport_width = random.randint(1240, 1440)
-    viewport_height = random.randint(760, 900)
-    return await p.chromium.launch_persistent_context(
-        user_data_dir="./automation_session",
+async def launch_persistent_browser_context(p) -> BrowserContext:
+    session_dir = Path("backend/browser_profiles/internshala")
+    session_dir.mkdir(parents=True, exist_ok=True)
+
+    context = await p.chromium.launch_persistent_context(
+        user_data_dir=str(session_dir),
         headless=False,
-        viewport={"width": viewport_width, "height": viewport_height},
-        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        viewport={"width": 1366, "height": 768},
         locale="en-US",
         timezone_id="Asia/Kolkata",
-        args=["--disable-blink-features=AutomationControlled", "--no-sandbox", "--start-maximized"],
-        ignore_default_args=["--enable-automation"],
+        args=[
+            "--disable-blink-features=AutomationControlled",
+            "--start-maximized",
+        ],
     )
+
+    await context.add_init_script(STEALTH_INIT_SCRIPT)
+    return context
 
 async def run_discovery_phase(page: Page, adapter: any, vault: dict, target_platform: str, search_base_url: str):
     logger.info(f"Starting Discovery Phase for platform: {target_platform.upper()}...")
@@ -62,6 +68,11 @@ async def run_discovery_phase(page: Page, adapter: any, vault: dict, target_plat
         
         try:
             await page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
+
+
+            if "login" in page.url.lower():
+                logger.warning("Login required. Please log in manually, then press Enter here.")
+                input("Press Enter after login...")
             await asyncio.sleep(random.uniform(1.0, 2.5))
 
             # DELEGATION: Let the adapter figure out how to scrape its own DOM framework
@@ -85,18 +96,36 @@ async def run_discovery_phase(page: Page, adapter: any, vault: dict, target_plat
 async def run_application_phase(page: Page, adapter: any, vault: dict, target_platform: str):
     logger.info("Initializing Automated Application Pipeline Phase...")
     
-    context_file = Path("profile_context.json")
+    context_file = Path("backend/profile_context.json")
     profile_data = {}
     if context_file.exists():
         try:
             profile_data = json.loads(context_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             logger.error("Profile context parsing failed.")
+    else:
+        import resume_parser
+        RESUME_INPUT = Settings.RESUME_INPUT
     
-    profile_data["ollama_base_url"] = "http://127.0.0.1:11434"
+        OUTPUT_TXT = "backend/resume_context.txt"
+        OUTPUT_JSON = "backend/profile_context.json"
+
+        try:
+            cleaned_profile = resume_parser.extract_and_clean_resume(RESUME_INPUT)
+            resume_parser.export_context(cleaned_profile, OUTPUT_TXT, OUTPUT_JSON)
+        
+            print("\n--- Context Preview ---")
+        # Print the first 300 characters to verify structure looks clean
+            print(cleaned_profile[:300] + "...\n-----------------------")
+         # Load the newly generated profile
+            profile_data = json.loads(Path(OUTPUT_JSON).read_text(encoding="utf-8"))
+        except Exception as e:
+            print(f"❌ Script failed: {e}")
+            logger.error(f"Resume parsing failed, application phase may be incomplete: {e}")
+    profile_data["ollama_base_url"] = Settings.OLLAMA_HOST
     applications_attempted = 0
 
-    for job_id, job_data in vault.items():
+    for  job_id, job_data in vault.items():
         if job_data.get("status") not in APPLY_ELIGIBLE_STATUSES:
             continue
 
@@ -122,17 +151,17 @@ async def run_application_phase(page: Page, adapter: any, vault: dict, target_pl
 
 async def main():
     # 1. Changed to a list layout to seamlessly execute entire context blocks sequentially
-    target_platforms = ["internshala"] 
+    target_platforms = Settings.TARGET_PLATFORMS 
     
     # Define platform entry search points (Kept exactly as you laid it out)
     search_urls = {
-        "internshala": "https://internshala.com/internships/work-from-home-python-django-internships-in-delhi,ghaziabad/stipend-6000",
+        "internshala": Settings.SEARCH_URL_INTERNSHALA,
         "linkedin": "https://www.linkedin.com/jobs/search/?keywords=Full%20Stack%20Developer&location=Noida"
     }
 
     async with async_playwright() as p:
         # Launch browser context once to maximize resource efficiency across cycles
-        context = await launch_stealth_context(p)
+        context = await launch_persistent_browser_context(p)
         page = context.pages[0] if context.pages else await context.new_page()
 
         # Iterate through our targeted execution sequence loop cleanly
@@ -172,4 +201,6 @@ async def main():
         await asyncio.sleep(5.0)
 
 if __name__ == "__main__":
+    if not Settings.validate_workspace():
+        exit(1)
     asyncio.run(main())
